@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../Controllers/cart_controller.dart';
 import '../../Controllers/order_controller.dart';
+import '../../Controllers/payment_controller.dart';
 import '../../Models/order_model.dart';
 import '../../Utils/app_theme.dart';
 import 'checkout_widgets.dart';
@@ -19,7 +20,8 @@ class PaymentScreen extends StatefulWidget {
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
-  String _method = 'Cash on Delivery'; // or 'Card'
+  String _method = 'Cash on Delivery'; // 'Cash on Delivery', 'Card', or 'SavedCard'
+  String? _selectedSavedCardId;
 
   // Card form controllers
   final _cardNumberCtrl = TextEditingController();
@@ -27,6 +29,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
   final _expiryCtrl = TextEditingController();
   final _cvvCtrl = TextEditingController();
   final _cardFormKey = GlobalKey<FormState>();
+
+  bool _saveCardForFuture = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Fetch saved cards on init
+    Future.microtask(() {
+      context.read<PaymentController>().fetchSavedCards();
+    });
+  }
 
   @override
   void dispose() {
@@ -56,9 +69,21 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final order = await orderCtrl.placeOrder(
         cartItems: cart.items.toList(),
         address: widget.address,
-        paymentMethod: _method,
+        paymentMethod: _method == 'SavedCard' ? 'Card' : _method,
         totalPrice: cart.subtotal,
       );
+
+      // Save card if user checked the option
+      if (_method == 'Card' && _saveCardForFuture) {
+        final paymentCtrl = context.read<PaymentController>();
+        await paymentCtrl.saveCard(
+          cardNumber: _cardNumberCtrl.text,
+          cardholderName: _cardNameCtrl.text,
+          expiryDate: _expiryCtrl.text,
+          cvv: _cvvCtrl.text,
+          isDefault: paymentCtrl.savedCards.isEmpty,
+        );
+      }
 
       // Clear cart after successful order
       await cart.clearCart();
@@ -86,6 +111,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   Widget build(BuildContext context) {
     final cart = context.watch<CartController>();
     final orderCtrl = context.watch<OrderController>();
+    final paymentCtrl = context.watch<PaymentController>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Payment')),
@@ -201,7 +227,36 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       expiryCtrl: _expiryCtrl,
                       cvvCtrl: _cvvCtrl,
                     ),
+                    const SizedBox(height: 12),
+                    CheckboxListTile(
+                      value: _saveCardForFuture,
+                      onChanged: (value) => setState(() => _saveCardForFuture = value ?? false),
+                      title: const Text('Save this card for future purchases'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
                   ],
+
+                  // ── Saved Cards Option ──
+                  if (paymentCtrl.savedCards.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _PaymentOption(
+                      value: 'SavedCard',
+                      groupValue: _method,
+                      icon: Icons.wallet,
+                      label: 'Use Saved Card',
+                      subtitle: '${paymentCtrl.savedCards.length} card(s) available',
+                      onChanged: (v) => setState(() => _method = v!),
+                    ),
+                    if (_method == 'SavedCard') ...[
+                      const SizedBox(height: 12),
+                      _SavedCardsSelector(
+                        cards: paymentCtrl.savedCards,
+                        selectedCardId: _selectedSavedCardId,
+                        onCardSelected: (cardId) => setState(() => _selectedSavedCardId = cardId),
+                      ),
+                    ],
+                  ],
+
                   const SizedBox(height: 24),
                 ],
               ),
@@ -324,7 +379,7 @@ class _SectionCard extends StatelessWidget {
 }
 
 // ──────────────────────────────────────────────
-// Dummy Card Form
+// Card Form
 // ──────────────────────────────────────────────
 class _CardForm extends StatelessWidget {
   final GlobalKey<FormState> formKey;
@@ -450,6 +505,98 @@ class _CardForm extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ──────────────────────────────────────────────
+// Saved Cards Selector
+// ──────────────────────────────────────────────
+class _SavedCardsSelector extends StatelessWidget {
+  final List<dynamic> cards;
+  final String? selectedCardId;
+  final Function(String) onCardSelected;
+
+  const _SavedCardsSelector({
+    required this.cards,
+    required this.selectedCardId,
+    required this.onCardSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: cards.map((card) {
+        final isSelected = selectedCardId == card.cardId;
+        return InkWell(
+          onTap: () => onCardSelected(card.cardId),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? AppTheme.primaryColor.withValues(alpha: 0.06)
+                  : Colors.white,
+              border: Border.all(
+                color: isSelected ? AppTheme.primaryColor : Colors.grey.shade300,
+                width: isSelected ? 2 : 1,
+              ),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Radio<String>(
+                  value: card.cardId,
+                  groupValue: selectedCardId,
+                  onChanged: (value) {
+                    if (value != null) onCardSelected(value);
+                  },
+                  activeColor: AppTheme.primaryColor,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        card.maskedCardNumber,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${card.cardholderName} • Expires ${card.expiryDate}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (card.isDefault)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryColor,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'Default',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }
