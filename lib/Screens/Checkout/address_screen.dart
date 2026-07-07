@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../Controllers/auth_controller.dart';
 import '../../Models/order_model.dart';
 import '../../Utils/app_theme.dart';
+import '../../Utils/pakistan_cities.dart';
 import 'checkout_widgets.dart';
 import 'payment_screen.dart';
 
@@ -19,8 +20,9 @@ class _AddressScreenState extends State<AddressScreen> {
   final _fullNameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
-  final _cityCtrl = TextEditingController();
   final _postalCtrl = TextEditingController();
+  
+  String? _selectedCity;
 
   // Index of the saved address the user has selected (-1 = none / use form)
   int _selectedSavedIndex = -1;
@@ -50,7 +52,6 @@ class _AddressScreenState extends State<AddressScreen> {
     _fullNameCtrl.dispose();
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
-    _cityCtrl.dispose();
     _postalCtrl.dispose();
     super.dispose();
   }
@@ -65,7 +66,7 @@ class _AddressScreenState extends State<AddressScreen> {
     });
     _addressCtrl.text = parts.isNotEmpty ? parts[0] : raw;
     if (parts.length == 3) {
-      _cityCtrl.text = parts[1];
+      _selectedCity = parts[1];
       _postalCtrl.text = parts[2];
     } else if (parts.length == 2) {
       // Try splitting the last part into city + postal
@@ -74,13 +75,13 @@ class _AddressScreenState extends State<AddressScreen> {
       if (lastParts.length > 1 &&
           RegExp(r'^\d').hasMatch(lastParts.last)) {
         _postalCtrl.text = lastParts.last;
-        _cityCtrl.text = lastParts.sublist(0, lastParts.length - 1).join(' ');
+        _selectedCity = lastParts.sublist(0, lastParts.length - 1).join(' ');
       } else {
-        _cityCtrl.text = parts[1];
+        _selectedCity = parts[1];
         _postalCtrl.text = '';
       }
     } else {
-      _cityCtrl.text = '';
+      _selectedCity = null;
       _postalCtrl.text = '';
     }
   }
@@ -91,7 +92,7 @@ class _AddressScreenState extends State<AddressScreen> {
       _showNewAddressForm = true;
       // Keep name/phone, clear address fields
       _addressCtrl.clear();
-      _cityCtrl.clear();
+      _selectedCity = null;
       _postalCtrl.clear();
     });
   }
@@ -112,7 +113,7 @@ class _AddressScreenState extends State<AddressScreen> {
       fullName: _fullNameCtrl.text.trim(),
       phone: _phoneCtrl.text.trim(),
       addressLine: _addressCtrl.text.trim(),
-      city: _cityCtrl.text.trim(),
+      city: _selectedCity ?? '',
       postalCode: _postalCtrl.text.trim(),
     );
 
@@ -253,35 +254,48 @@ class _AddressScreenState extends State<AddressScreen> {
                                   : null,
                             ),
                             const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: _field(
-                                    controller: _cityCtrl,
-                                    label: 'City',
-                                    icon: Icons.location_city_outlined,
-                                    validator: (v) =>
-                                        v == null || v.trim().isEmpty
-                                            ? 'Required'
-                                            : null,
-                                  ),
+                            // ── City Dropdown ──
+                            DropdownButtonFormField<String>(
+                              value: _selectedCity,
+                              onChanged: (String? newValue) {
+                                setState(() {
+                                  _selectedCity = newValue;
+                                });
+                              },
+                              items: pakistanCities.map((String city) {
+                                return DropdownMenuItem<String>(
+                                  value: city,
+                                  child: Text(city),
+                                );
+                              }).toList(),
+                              decoration: InputDecoration(
+                                labelText: 'City',
+                                prefixIcon: const Icon(Icons.location_city_outlined),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  flex: 2,
-                                  child: _field(
-                                    controller: _postalCtrl,
-                                    label: 'Postal Code',
-                                    icon: Icons.markunread_mailbox_outlined,
-                                    keyboardType: TextInputType.number,
-                                    validator: (v) =>
-                                        v == null || v.trim().isEmpty
-                                            ? 'Required'
-                                            : null,
-                                  ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 16,
                                 ),
-                              ],
+                              ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Please select a city';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            _field(
+                              controller: _postalCtrl,
+                              label: 'Postal Code',
+                              icon: Icons.markunread_mailbox_outlined,
+                              keyboardType: TextInputType.number,
+                              validator: (v) =>
+                              v == null || v.trim().isEmpty
+                                  ? 'Required'
+                                  : null,
                             ),
                           ],
                           const SizedBox(height: 32),
@@ -292,6 +306,7 @@ class _AddressScreenState extends State<AddressScreen> {
                 ),
               ),
             ),
+          ),
           CheckoutBottomBar(
             label: 'Continue to Payment',
             onPressed: _continue,
