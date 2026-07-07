@@ -4,11 +4,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 class AuthController with ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
+  final GoogleSignIn _googleSignIn = GoogleSignIn();
 
   User? _user;
   String? _userRole; // 'user' or 'admin'
@@ -260,6 +262,91 @@ class AuthController with ChangeNotifier {
     }
   }
 
+  // ── Google Sign-In ──────────────────────
+
+  /// Sign in with Google
+  Future<bool> loginWithGoogle() async {
+    try {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+
+      // Sign in with Google
+      final googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) {
+        _error = 'Google sign-in was cancelled';
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      final result = await _auth.signInWithCredential(credential);
+      _user = result.user;
+
+      if (_user != null) {
+        // Check if user exists in Firestore
+        final userDoc = await _firestore.collection('users').doc(_user!.uid).get();
+        
+        if (!userDoc.exists) {
+          // Create new user profile
+          await _firestore.collection('users').doc(_user!.uid).set({
+            'name': _user!.displayName ?? '',
+            'email': _user!.email ?? '',
+            'phone': '', // Phone will be filled by user later
+            'role': 'user',
+            'addresses': [],
+            'paymentMethods': [],
+            'photoUrl': _user!.photoURL ?? '',
+            'isDisabled': false,
+            'totalOrders': 0,
+            'totalSpent': 0,
+            'createdAt': DateTime.now().toIso8601String(),
+            'lastLogin': DateTime.now().toIso8601String(),
+          });
+        } else {
+          // Update last login
+          await _firestore.collection('users').doc(_user!.uid).update({
+            'lastLogin': DateTime.now().toIso8601String(),
+          });
+        }
+
+        await _loadUserRole();
+
+        // Check if user is disabled
+        final disabled = await isUserDisabled();
+        if (disabled) {
+          await _auth.signOut();
+          _user = null;
+          _userRole = null;
+          _error = 'Your account has been disabled. Please contact support.';
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
+      }
+
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } on FirebaseAuthException catch (e) {
+      _error = _getErrorMessage(e.code);
+      _isLoading = false;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _error = 'Failed to sign in with Google: $e';
+      _isLoading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
   // Register method for users
   Future<bool> register(
       String name,
@@ -322,6 +409,7 @@ class AuthController with ChangeNotifier {
   Future<void> logout() async {
     try {
       await _auth.signOut();
+      await _googleSignIn.signOut();
       _user = null;
       _userRole = null;
       _error = null;
